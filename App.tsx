@@ -1,9 +1,9 @@
-import { fetch as expoFetch } from 'expo/fetch';
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import ReaderScreen, { type ReadingPosition, type Chapter } from './ReaderScreen';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import AdminScreen from './AdminScreen';
 import { supabase } from './supabase';
 import type { Session } from '@supabase/supabase-js';
-import { Feather, Ionicons } from '@expo/vector-icons';
+import { Feather } from '@expo/vector-icons';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -35,32 +35,15 @@ type Book = {
   mark: string;
   progress?: number;
   coverUrl?: string;
-  audioPath?: string;
+  chapters?: Chapter[];
+  translator?: string;
+  source_url?: string;
 };
-
-const featured: Book = {
-  id: 'sherlock', title: 'Kızıl Dosya', author: 'Arthur Conan Doyle',
-  genre: 'Polisiye', paper: '#253c35', ink: '#e9d7aa', mark: 'KD',
-};
-
-const continuing: Book[] = [
-  { id: 'frankenstein', title: 'Frankenstein', author: 'Mary Shelley', genre: 'Gotik roman', paper: '#2c4146', ink: '#d5e0d8', mark: 'F', progress: 72 },
-  { id: 'gurur', title: 'Gurur ve Önyargı', author: 'Jane Austen', genre: 'Roman', paper: '#844c42', ink: '#f6dec7', mark: 'GÖ', progress: 26 },
-  { id: 'zaman', title: 'Zaman Makinesi', author: 'H. G. Wells', genre: 'Bilimkurgu', paper: '#4b4530', ink: '#eee0aa', mark: 'ZM', progress: 48 },
-];
-
-const classics: Book[] = [
-  { id: 'dracula', title: 'Dracula', author: 'Bram Stoker', genre: 'Gotik roman', paper: '#692e32', ink: '#f3d6b6', mark: 'D' },
-  { id: 'odysseia', title: 'Odysseia', author: 'Homeros', genre: 'Destan', paper: '#d6bb8e', ink: '#302a22', mark: 'O' },
-  { id: 'dorian', title: 'Dorian Gray’in Portresi', author: 'Oscar Wilde', genre: 'Roman', paper: '#283b51', ink: '#e7d2a8', mark: 'DG' },
-  { id: 'alice', title: 'Alice Harikalar Diyarında', author: 'Lewis Carroll', genre: 'Fantastik', paper: '#43533b', ink: '#e7dfb0', mark: 'A' },
-];
 
 type IconName = ComponentProps<typeof Feather>['name'];
 type Tab = 'home' | 'search' | 'library' | 'profile';
 type LibraryList = { id: string; name: string; books: string[] };
 type LibraryData = { saved: string[]; lists: LibraryList[] };
-const libraryKey = 'sesli-kitap:library:v1';
 const emptyLibrary: LibraryData = { saved: [], lists: [] };
 const tabs: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Ana Sayfa', icon: 'home' },
@@ -101,8 +84,8 @@ function Shelf({ title, books, onOpen }: { title: string; books: Book[]; onOpen:
             <View style={styles.coverSlot}>
               <BookCover book={book} />
               {book.progress !== undefined && (
-                <View style={styles.playOverlay}>
-                  <Ionicons name="play" size={19} color="#fff" style={styles.playGlyph} />
+                <View style={styles.readOverlay}>
+                  <Feather name="book-open" size={19} color="#fff" />
                 </View>
               )}
             </View>
@@ -120,16 +103,6 @@ function Shelf({ title, books, onOpen }: { title: string; books: Book[]; onOpen:
   );
 }
 
-const catalogue = [featured, ...continuing, ...classics];
-const genres = [
-  { name: 'Polisiye', color: '#253a35', book: featured },
-  { name: 'Gotik roman', color: '#422c36', book: classics[0] },
-  { name: 'Roman', color: '#49352b', book: continuing[1] },
-  { name: 'Bilimkurgu', color: '#263844', book: continuing[2] },
-  { name: 'Destan', color: '#483c2c', book: classics[1] },
-  { name: 'Fantastik', color: '#383449', book: classics[3] },
-];
-
 function searchKey(value: string) {
   return value
     .toLocaleLowerCase('tr-TR')
@@ -138,12 +111,13 @@ function searchKey(value: string) {
     .replace(/ı/g, 'i');
 }
 
-function SearchScreen({ bottomPadding, onOpen }: { bottomPadding: number; onOpen: (book: Book) => void }) {
+function SearchScreen({ bottomPadding, onOpen, catalogue }: { catalogue: Book[]; bottomPadding: number; onOpen: (book: Book) => void }) {
   const [query, setQuery] = useState('');
   const [genre, setGenre] = useState<string | null>(null);
   const terms = searchKey(query.trim()).split(/\s+/).filter(Boolean);
   const isBrowsing = terms.length === 0 && genre === null;
-  const results = isBrowsing ? [featured, classics[0], continuing[2]] : catalogue.filter((book) => {
+  const genres = Array.from(new Set(catalogue.map(b => b.genre).filter(Boolean))).map((name,i)=>({name,color:['#253a35','#422c36','#49352b','#263844'][i%4],book:catalogue.find(b=>b.genre===name)!}));
+  const results = isBrowsing ? catalogue.slice(0,10) : catalogue.filter((book) => {
     const searchable = searchKey(book.title + ' ' + book.author);
     return (!genre || book.genre === genre) && terms.every((term) => searchable.includes(term));
   });
@@ -218,7 +192,7 @@ function SearchScreen({ bottomPadding, onOpen }: { bottomPadding: number; onOpen
             style={({ pressed }) => [styles.resultRow, pressed && styles.pressed]}
           >
             <View style={[styles.resultCover, { backgroundColor: book.paper }]}>
-              <Text style={[styles.resultMark, { color: book.ink }]}>{book.mark}</Text>
+              <BookCover book={book}/>
             </View>
             <View style={styles.resultInfo}>
               <Text style={styles.resultTitle}>{book.title}</Text>
@@ -233,26 +207,26 @@ function SearchScreen({ bottomPadding, onOpen }: { bottomPadding: number; onOpen
 }
 
 const librarySections: { id: string; title: string; icon: IconName; color: string; empty: string }[] = [
-  { id: 'saved', title: 'Sonra Dinle', icon: 'bookmark', color: '#2c3c33', empty: 'Bir kitabın ayrıntılarından Sonra Dinle’ye ekleyebilirsin.' },
-  { id: 'history', title: 'Dinlediklerim', icon: 'clock', color: '#44342a', empty: 'Dinleme geçmişin burada görünecek.' },
-  { id: 'downloads', title: 'İndirdiklerim', icon: 'download', color: '#2b3642', empty: 'İndirilen kitaplar burada görünecek.' },
+  { id: 'saved', title: 'Sonra Oku', icon: 'bookmark', color: '#2c3c33', empty: 'Bir kitabın ayrıntılarından Sonra Oku’ye ekleyebilirsin.' },
+  { id: 'history', title: 'Okuduklarım', icon: 'clock', color: '#44342a', empty: 'Okuma geçmişin burada görünecek.' },
 ];
 
-function LibraryScreen({ data, bottomPadding, onCreate, onOpen }: {
+function LibraryScreen({ data, bottomPadding, onCreate, onOpen, catalogue, history, initialCollection }: {
+  catalogue: Book[]; history: string[]; initialCollection?:string;
   data: LibraryData;
   bottomPadding: number;
   onCreate: (name: string) => void;
   onOpen: (book: Book) => void;
 }) {
-  const [collection, setCollection] = useState<string | null>(null);
+  const [collection, setCollection] = useState<string | null>(initialCollection??null);
   const [grid, setGrid] = useState(false);
   const [newestFirst, setNewestFirst] = useState(true);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const section = librarySections.find((item) => item.id === collection);
   const list = data.lists.find((item) => item.id === collection);
-  const bookIds = collection === 'saved' ? data.saved : list?.books ?? [];
-  const books = catalogue.filter((book) => bookIds.includes(book.id));
+  const bookIds = collection === 'saved' ? data.saved : collection === 'history' ? history : list?.books ?? [];
+  const books = bookIds.map(id=>catalogue.find(book=>book.id===id)).filter((book):book is Book=>!!book);
   const lists = newestFirst ? [...data.lists].reverse() : data.lists;
 
   function createList() {
@@ -280,7 +254,7 @@ function LibraryScreen({ data, bottomPadding, onCreate, onOpen }: {
           {books.map((book) => (
             <Pressable key={book.id} accessibilityRole="button" onPress={() => onOpen(book)} style={styles.resultRow}>
               <View style={[styles.resultCover, { backgroundColor: book.paper }]}>
-                <Text style={[styles.resultMark, { color: book.ink }]}>{book.mark}</Text>
+                <BookCover book={book}/>
               </View>
               <View style={styles.resultInfo}>
                 <Text style={styles.resultTitle}>{book.title}</Text>
@@ -298,12 +272,12 @@ function LibraryScreen({ data, bottomPadding, onCreate, onOpen }: {
                 key={item.id}
                 accessibilityRole="button"
                 onPress={() => setCollection(item.id)}
-                style={({ pressed }) => [styles.libraryCard, item.id === 'downloads' && styles.wideLibraryCard, { backgroundColor: item.color }, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.libraryCard, { backgroundColor: item.color }, pressed && styles.pressed]}
               >
                 <Feather name={item.icon} size={22} color="#eee8db" />
                 <View style={styles.libraryCardCopy}>
                   <Text style={styles.libraryCardTitle}>{item.title}</Text>
-                  <Text style={styles.libraryCount}>{item.id === 'saved' ? data.saved.length : 0} kitap</Text>
+                  <Text style={styles.libraryCount}>{item.id === 'saved' ? data.saved.filter(id=>catalogue.some(b=>b.id===id)).length : history.length} kitap</Text>
                 </View>
               </Pressable>
             ))}
@@ -395,7 +369,7 @@ function BarBackground({ target, bottom = false }: { target: NonNullable<Compone
 
 
 type ProfilePage = 'profile' | 'settings' | 'detail';
-function ProfileScreen({ onClose, bottomPadding, userId, isAdmin, onAdmin }: { onClose: () => void; bottomPadding: number; userId: string; isAdmin: boolean; onAdmin: () => void }) {
+function ProfileScreen({ onClose, bottomPadding, userId, isAdmin, onAdmin, onHistory }: { onClose: () => void; bottomPadding: number; userId: string; isAdmin: boolean; onAdmin: () => void; onHistory:()=>void }) {
   const [page, setPage] = useState<ProfilePage>('profile');
   const [detail, setDetail] = useState('');
   const [name, setName] = useState('');
@@ -435,7 +409,7 @@ function ProfileScreen({ onClose, bottomPadding, userId, isAdmin, onAdmin }: { o
             <View style={profileStyles.identity}>
               <View style={profileStyles.avatar}><Feather name="user" size={55} color="#e7e0d3" /></View>
               <Text style={profileStyles.greeting}>{name ? 'Merhaba, ' + name : 'Merhaba!'}</Text>
-              <Text style={profileStyles.subtle}>Dinleme yolculuğun burada.</Text>
+              <Text style={profileStyles.subtle}>Okuma yolculuğun burada.</Text>
               {editing ? (
                 <View style={profileStyles.editRow}>
                   <TextInput value={name} onChangeText={setName} autoFocus placeholder="Adın" placeholderTextColor="#777" style={profileStyles.nameInput} maxLength={40} />
@@ -450,9 +424,9 @@ function ProfileScreen({ onClose, bottomPadding, userId, isAdmin, onAdmin }: { o
             <Text style={profileStyles.sectionLabel}>SANA ÖZEL</Text>
             <View style={profileStyles.group}>
               {item('Yorumlarım', 'star', () => openDetail('Yorumlarım'))}
-              {item('Dinleme geçmişim', 'clock', () => openDetail('Dinleme geçmişim'), true)}
+              {item('Okuma geçmişim', 'clock', onHistory, true)}
             </View>
-            <View style={profileStyles.note}><Feather name="headphones" size={22} color={accent} /><View style={{ flex: 1 }}><Text style={profileStyles.noteTitle}>İyi hikâyeler paylaşılır.</Text><Text style={profileStyles.subtle}>Sevdiğin kitapları arkadaşlarına öner.</Text></View></View>
+            <View style={profileStyles.note}><Feather name="book-open" size={22} color={accent} /><View style={{ flex: 1 }}><Text style={profileStyles.noteTitle}>İyi hikâyeler paylaşılır.</Text><Text style={profileStyles.subtle}>Sevdiğin kitapları arkadaşlarına öner.</Text></View></View>
           </>
         ) : page === 'settings' ? (
           <>
@@ -521,240 +495,6 @@ const profileStyles = StyleSheet.create({
 });
 
 
-async function checkAudioRange(url: string) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  try {
-    const response = await expoFetch(url, {
-      headers: { Range: 'bytes=0-1' },
-      signal: controller.signal,
-    });
-    const range = response.headers.get('content-range');
-    if (response.status !== 206 || !range?.startsWith('bytes 0-1/')) {
-      throw new Error(`Sunucu ses aralığını vermedi (HTTP ${response.status}).`);
-    }
-  } finally {
-    controller.abort();
-    clearTimeout(timeout);
-  }
-}
-
-function playbackTime(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds || 0));
-  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
-}
-
-function ListeningScreen({ book, onClose, saved, onToggleSaved }: { book: Book; onClose: () => void; saved: boolean; onToggleSaved: () => void }) {
-  const insets = useSafeAreaInsets();
-  const [speedIndex, setSpeedIndex] = useState(1);
-  const [sleepIndex, setSleepIndex] = useState(0);
-  const [showChapters, setShowChapters] = useState(false);
-  const [notice, setNotice] = useState('');
-  const speeds = [0.75, 1, 1.25, 1.5, 2];
-  const sleepOptions = ['Kapalı', '15 dk', '30 dk', '45 dk'];
-  const player = useAudioPlayer(null);
-  const status = useAudioPlayerStatus(player) as ReturnType<typeof useAudioPlayerStatus> & { error?: string | null };
-  const [loadingAudio, setLoadingAudio] = useState(false);
-  const requestActive = useRef(true);
-  const hasSource = useRef(false);
-  const [waitingForSource, setWaitingForSource] = useState(false);
-  const progress = status.duration > 0
-    ? Math.min(100, status.currentTime / status.duration * 100)
-    : 0;
-
-  useEffect(() => {
-    requestActive.current = true;
-    return () => {
-      requestActive.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!sleepIndex) return;
-    const timeout = setTimeout(() => {
-      player.pause();
-      setSleepIndex(0);
-    }, sleepIndex * 15 * 60_000);
-    return () => clearTimeout(timeout);
-  }, [player, sleepIndex]);
-
-  useEffect(() => {
-    if (!waitingForSource || !status.playing) return;
-    setWaitingForSource(false);
-    setNotice('');
-    hasSource.current = true;
-    player.setPlaybackRate([0.75, 1, 1.25, 1.5, 2][speedIndex]);
-  }, [player, waitingForSource, status.playing, speedIndex]);
-
-  useEffect(() => {
-    if (!waitingForSource || !status.error) return;
-    hasSource.current = false;
-    setWaitingForSource(false);
-    setNotice('Telefonun oynatıcısı ses dosyasını açamadı.');
-  }, [waitingForSource, status.error]);
-
-  useEffect(() => {
-    if (!waitingForSource) return;
-    const timeout = setTimeout(() => {
-      player.pause();
-      hasSource.current = false;
-      setWaitingForSource(false);
-      setNotice('Sunucu ses aralığını verdi, ancak telefon oynatmayı başlatamadı.');
-    }, 20000);
-    return () => clearTimeout(timeout);
-  }, [player, waitingForSource]);
-
-  async function togglePlayback() {
-    if (!book.audioPath) {
-      setNotice('Bu kitap için ses kaydı henüz eklenmedi.');
-      return;
-    }
-    if (loadingAudio || waitingForSource) return;
-    if (status.playing) {
-      player.pause();
-      return;
-    }
-
-    setLoadingAudio(true);
-    setNotice('Ses bağlantısı hazırlanıyor…');
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    try {
-      if (hasSource.current) {
-        if (status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration)) {
-          await player.seekTo(0);
-        }
-      } else {
-        const { data, error } = await Promise.race([
-          supabase.storage.from('book-audio').createSignedUrl(book.audioPath, 7200),
-          new Promise<never>((_, reject) => {
-            timeout = setTimeout(() => reject(new Error('Ses bağlantısı zaman aşımı')), 12000);
-          }),
-        ]);
-        if (!requestActive.current) return;
-        if (error || !data) {
-          setNotice('Ses bağlantısı alınamadı. Erişim yetkini veya bağlantını kontrol et.');
-          return;
-        }
-        setNotice('Ses akışı kontrol ediliyor…');
-        try {
-          await checkAudioRange(data.signedUrl);
-        } catch (error) {
-          if (requestActive.current) {
-            setNotice(error instanceof Error && error.message.startsWith('Sunucu')
-              ? error.message
-              : 'Ses sunucusundan zamanında yanıt alınamadı.');
-          }
-          return;
-        }
-        if (!requestActive.current) return;
-        await setAudioModeAsync({ playsInSilentMode: true });
-        if (!requestActive.current) return;
-        player.replace({ uri: data.signedUrl, name: book.title });
-      }
-      if (!requestActive.current) return;
-      setNotice('Ses tamponlanıyor…');
-      setWaitingForSource(true);
-      player.play();
-    } catch {
-      if (requestActive.current) {
-        hasSource.current = false;
-        setWaitingForSource(false);
-        setNotice('Ses açılmadı. Tekrar dene.');
-      }
-    } finally {
-      clearTimeout(timeout);
-      if (requestActive.current) setLoadingAudio(false);
-    }
-  }
-
-  function skip(seconds: number) {
-    if (!status.isLoaded || status.duration <= 0) return;
-    void player.seekTo(Math.max(0, Math.min(status.duration, status.currentTime + seconds)));
-  }
-
-  function changeSpeed() {
-    const next = (speedIndex + 1) % speeds.length;
-    setSpeedIndex(next);
-    if (hasSource.current) player.setPlaybackRate(speeds[next]);
-  }
-
-  return (
-    <View style={playerStyles.root}>
-      <LinearGradient colors={[book.paper, book.paper + 'ee', '#161512', '#090a09']} locations={[0, 0.26, 0.67, 1]} style={StyleSheet.absoluteFill} />
-      <ScrollView contentContainerStyle={[playerStyles.content, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 26 }]} showsVerticalScrollIndicator={false}>
-        <View style={playerStyles.topRow}>
-          <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Dinleme ekranını kapat" style={playerStyles.circle}><Feather name="chevron-down" size={26} color="#f5f0e8" /></Pressable>
-          <Text style={playerStyles.topLabel}>ŞİMDİ DİNLENİYOR</Text>
-          <Pressable onPress={() => setNotice('Paylaşma özelliği yakında eklenecek.')} accessibilityRole="button" accessibilityLabel="Paylaş" style={playerStyles.circle}><Feather name="share-2" size={20} color="#f5f0e8" /></Pressable>
-        </View>
-        <View style={playerStyles.artArea}>
-          <View style={[playerStyles.artFrame, { shadowColor: book.paper }]}>
-            <BookCover book={book} large />
-          </View>
-        </View>
-        <View style={playerStyles.bookInfo}>
-          <Text style={playerStyles.bookTitle} numberOfLines={2}>{book.title}</Text>
-          <Text style={playerStyles.author}>{book.author}</Text>
-          <View style={playerStyles.bookActions}>
-            <Text style={playerStyles.chapter}>Bölüm 1</Text>
-            <View style={playerStyles.actionGroup}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Bölüm listesi" onPress={() => setShowChapters(!showChapters)} style={playerStyles.action}><Feather name="list" size={22} color="#f1ece3" /></Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={saved ? 'Kitaplıktan kaldır' : 'Kitaplığıma ekle'} onPress={onToggleSaved} style={playerStyles.action}><Feather name={saved ? 'bookmark' : 'bookmark'} size={22} color={saved ? accent : '#f1ece3'} /></Pressable>
-            </View>
-          </View>
-          {showChapters && <View style={playerStyles.chapterPanel}><Text style={playerStyles.chapterPanelTitle}>Bölümler</Text><Text style={playerStyles.chapterPanelText}>{book.audioPath ? 'Bölüm 1' : 'Bölüm 1 · Ses kaydı bekleniyor'}</Text></View>}
-        </View>
-        <View style={playerStyles.timeline}>
-          <View style={playerStyles.progressTrack}><View style={[playerStyles.progressFill, { width: `${progress}%` }]} /><View style={[playerStyles.progressDot, { left: `${progress}%` }]} /></View>
-          <View style={playerStyles.times}><Text style={playerStyles.timeText}>{playbackTime(status.currentTime)}</Text><Text style={playerStyles.timeText}>{status.duration > 0 ? playbackTime(status.duration) : '–:––'}</Text></View>
-        </View>
-        <View style={playerStyles.controls}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Oynatma hızı" onPress={changeSpeed} style={playerStyles.smallControl}><Text style={playerStyles.speed}>{speeds[speedIndex].toFixed(2).replace(/0$/, '').replace('.', ',')}×</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="15 saniye geri" onPress={() => skip(-15)} style={playerStyles.smallControl}><Feather name="rotate-ccw" size={28} color="#f3efe8" /><Text style={playerStyles.skipText}>15</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={status.playing ? 'Duraklat' : 'Oynat'} disabled={loadingAudio || waitingForSource} onPress={togglePlayback} style={playerStyles.play}><Feather name={loadingAudio || waitingForSource ? "loader" : status.playing ? "pause" : "play"} size={30} color="#171713" /></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="15 saniye ileri" onPress={() => skip(15)} style={playerStyles.smallControl}><Feather name="rotate-cw" size={28} color="#f3efe8" /><Text style={playerStyles.skipText}>15</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Uyku zamanlayıcısı" onPress={() => setSleepIndex((sleepIndex + 1) % sleepOptions.length)} style={playerStyles.smallControl}><Feather name="moon" size={24} color={sleepIndex ? accent : '#f3efe8'} /></Pressable>
-        </View>
-        <Text style={playerStyles.sleepLabel}>{sleepIndex ? `Uyku zamanlayıcısı: ${sleepOptions[sleepIndex]}` : ' '}</Text>
-        {!!notice && <Text accessibilityLiveRegion="polite" style={playerStyles.notice}>{notice}</Text>}
-      </ScrollView>
-    </View>
-  );
-}
-const playerStyles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#090a09' },
-  content: { flexGrow: 1, paddingHorizontal: 26 },
-  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  topLabel: { fontSize: 10, letterSpacing: 2.1, color: '#e4dfd6', fontWeight: '700' },
-  circle: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#ffffff16', borderWidth: 1, borderColor: '#ffffff22', alignItems: 'center', justifyContent: 'center' },
-  artArea: { flex: 1, minHeight: 260, maxHeight: 440, justifyContent: 'center', alignItems: 'center', paddingVertical: 32 },
-  artFrame: { width: '77%', maxWidth: 310, aspectRatio: 0.79, borderRadius: 12, overflow: 'hidden', elevation: 15, shadowOpacity: 0.35, shadowRadius: 25, shadowOffset: { width: 0, height: 15 } },
-  bookInfo: { marginTop: 5 },
-  bookTitle: { fontFamily: serif, color: '#f9f5ed', fontSize: 28, fontWeight: '700' },
-  author: { fontSize: 15, color: '#c9c2b6', marginTop: 6 },
-  bookActions: { marginTop: 21, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  chapter: { color: '#f4f0e8', fontSize: 15, fontWeight: '600' },
-  actionGroup: { flexDirection: 'row', gap: 12 },
-  action: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  chapterPanel: { backgroundColor: '#24231f', padding: 15, borderRadius: 13, marginTop: 12 },
-  chapterPanelTitle: { color: '#fff', fontWeight: '700', marginBottom: 6 },
-  chapterPanelText: { color: '#c8c2b6' },
-  timeline: { marginTop: 32 },
-  progressTrack: { height: 4, backgroundColor: '#ffffff48', borderRadius: 5, justifyContent: 'center' },
-  progressFill: { height: 4, backgroundColor: '#f2e5cf', borderRadius: 5 },
-  progressDot: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: '#fff', marginLeft: -6 },
-  times: { marginTop: 14, flexDirection: 'row', justifyContent: 'space-between' },
-  timeText: { color: '#c9c2b7', fontSize: 12 },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 34 },
-  smallControl: { minWidth: 42, minHeight: 50, alignItems: 'center', justifyContent: 'center' },
-  speed: { color: '#f3eee5', fontSize: 17, fontWeight: '700' },
-  skipText: { position: 'absolute', fontSize: 10, fontWeight: '700', color: '#fff', top: 22 },
-  play: { width: 78, height: 78, borderRadius: 39, backgroundColor: '#f5eee2', alignItems: 'center', justifyContent: 'center' },
-  sleepLabel: { marginTop: 16, textAlign: 'center', color: '#bcb6a9', fontSize: 12 },
-  notice: { marginTop: 14, textAlign: 'center', color: '#e7cfaa', fontSize: 13 },
-});
-
-
 function AuthScreen() {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -776,8 +516,8 @@ function AuthScreen() {
     <StatusBar style="light" />
     <LinearGradient colors={['#273b32', '#121713', '#090a09']} style={StyleSheet.absoluteFill} />
     <ScrollView contentContainerStyle={authStyles.content} keyboardShouldPersistTaps="handled">
-      <View style={authStyles.emblem}><Feather name="headphones" size={32} color={accent} /></View>
-      <Text style={authStyles.brand}>Sesli Kitap</Text>
+      <View style={authStyles.emblem}><Feather name="book-open" size={32} color={accent} /></View>
+      <Text style={authStyles.brand}>Kitaplık</Text>
       <Text style={authStyles.tagline}>Bir hikâyeyle başlar.</Text>
       <View style={authStyles.form}>
         <Text style={authStyles.heading}>{mode === 'login' ? 'Tekrar hoş geldin' : 'Hikâyene katıl'}</Text>
@@ -818,22 +558,31 @@ function Home({ session }: { session: Session }) {
   const insets = useSafeAreaInsets();
   const backdrop = useRef<ComponentRef<typeof BlurTargetView>>(null);
   const [selected, setSelected] = useState<Book | null>(null);
-  const [lastOpened, setLastOpened] = useState<Book | null>(null);
+  const [opening,setOpening]=useState(false);
+  const [openError,setOpenError]=useState("");
+  const [positions, setPositions] = useState<Record<string,ReadingPosition>>({});
+  const [catalogueError,setCatalogueError]=useState("");
+  const [catalogueLoading,setCatalogueLoading]=useState(true);
+  const [catalogueRetry,setCatalogueRetry]=useState(0);
   const [remoteBooks,setRemoteBooks] = useState<Book[]>([]);
   const [showProfile, setShowProfile] = useState(false);
   const [isAdmin,setIsAdmin] = useState(false);
   const [showAdmin,setShowAdmin] = useState(false);
 
   useEffect(() => {
-    if (showAdmin || showProfile) return;
+    if (showAdmin) return;
     let active = true;
+    setCatalogueLoading(true);
 
     supabase.from('books')
-      .select('id,title,author,genre,cover_path,audio_path')
-      .eq('published', true)
+      .select('id,title,author,genre,cover_path,translator,source_url')
+      .eq('published', true).eq('ebook_ready',true).eq('premium',false)
       .order('created_at', { ascending: false })
       .then(({ data, error }) => {
-        if (!active || error || !data) return;
+        if (!active) return;
+        setCatalogueLoading(false);
+        if(error || !data){setRemoteBooks([]);setCatalogueError(error?.message ?? "Katalog yüklenemedi.");return;}
+        setCatalogueError("");
         setRemoteBooks(data.map((book) => ({
           id: book.id,
           title: book.title,
@@ -842,7 +591,7 @@ function Home({ session }: { session: Session }) {
           paper: '#333e38',
           ink: '#f0e5d2',
           mark: book.title.slice(0, 2).toUpperCase(),
-          audioPath: book.audio_path ?? undefined,
+          translator: book.translator, source_url: book.source_url,
           coverUrl: book.cover_path
             ? supabase.storage.from('book-covers').getPublicUrl(book.cover_path).data.publicUrl
             : undefined,
@@ -850,9 +599,17 @@ function Home({ session }: { session: Session }) {
       });
 
     return () => { active = false; };
-  }, [showAdmin, showProfile]);
+  }, [showAdmin, showProfile,catalogueRetry]);
+  const history = Object.entries(positions).sort((a,b)=>b[1].updatedAt-a[1].updatedAt).map(([id])=>id).filter(id=>remoteBooks.some(b=>b.id===id));
+  const continuing = history.map(id=>({...remoteBooks.find(b=>b.id===id)!,progress:positions[id].percent}));
+  const lastOpened = continuing[0];
+  const featured = remoteBooks[0];
+  const positionKey = "ebook:positions:"+session.user.id;
+  useEffect(()=>{ AsyncStorage.getItem(positionKey).then(v=>{if(v)setPositions(JSON.parse(v));}).catch(()=>{}); },[positionKey]);
+  function savePosition(id:string,pos:ReadingPosition){setPositions(prev=>{const next={...prev,[id]:pos};void AsyncStorage.setItem(positionKey,JSON.stringify(next)).catch(()=>{});return next;});}
 
   useEffect(()=>{supabase.from('admins').select('user_id').eq('user_id',session.user.id).maybeSingle().then(({data})=>setIsAdmin(!!data));},[session.user.id]);
+  const [historyRequested,setHistoryRequested]=useState(false);
   const [activeTab, setActiveTab] = useState<Exclude<Tab, 'profile'>>('home');
   const [library, setLibrary] = useState<LibraryData | null>(null);
   const [libraryError, setLibraryError] = useState(false);
@@ -860,18 +617,13 @@ function Home({ session }: { session: Session }) {
 
   useEffect(() => {
     let active = true;
-    setLibrary(null); setLastOpened(null); setDataLoaded(false);
-    Promise.all([
-      supabase.from('user_libraries').select('saved,lists').eq('user_id', session.user.id).maybeSingle(),
-      supabase.from('listening_activity').select('book_id').eq('user_id', session.user.id).maybeSingle(),
-    ]).then(([lib, activity]) => {
+    setLibrary(null); setDataLoaded(false);
+    Promise.resolve(supabase.from('user_libraries').select('saved,lists').eq('user_id', session.user.id).maybeSingle()).then((lib) => {
       if (!active) return;
-      if (lib.error || activity.error) setLibraryError(true);
+      if (lib.error) {setLibraryError(true);return;}
       setLibrary(lib.data ? { saved: lib.data.saved as string[], lists: lib.data.lists as LibraryList[] } : emptyLibrary);
-      const book = catalogue.find(item => item.id === activity.data?.book_id);
-      setLastOpened(book ?? null);
       setDataLoaded(true);
-    }).catch(() => { if (active) { setLibrary(emptyLibrary); setLibraryError(true); setDataLoaded(true); } });
+    }).catch(() => { if (active) { setLibraryError(true); } });
     return () => { active = false; };
   }, [session.user.id]);
 
@@ -880,11 +632,15 @@ function Home({ session }: { session: Session }) {
     supabase.from('user_libraries').upsert({ user_id: session.user.id, saved: library.saved, lists: library.lists, updated_at: new Date().toISOString() }).then(({ error }) => { if (error) setLibraryError(true); });
   }, [library, dataLoaded, session.user.id]);
 
-  function openBook(book: Book) {
-    if (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(book.id)) supabase.from('book_events').insert({user_id:session.user.id,book_id:book.id,event_type:'open'}).then(()=>{});
-    setLastOpened(book);
-    setSelected(book);
-    supabase.from('listening_activity').upsert({ user_id: session.user.id, book_id: book.id, updated_at: new Date().toISOString() }).then(({ error }) => { if (error) setLibraryError(true); });
+  async function openBook(book: Book) {
+    if(opening)return;
+    setOpening(true);setOpenError("");
+    try {
+      const {data,error}=await supabase.from('books').select('chapters').eq('id',book.id).eq('published',true).eq('ebook_ready',true).eq('premium',false).single();
+      if(error||!data){setOpenError("Kitap açılamadı. Lütfen tekrar dene.");return;}
+      setSelected({...book,chapters:data.chapters});
+      void supabase.from('book_events').insert({user_id:session.user.id,book_id:book.id,event_type:'open'}).then(()=>{});
+    } finally {setOpening(false);}
   }
 
   function toggleSaved(id: string) {
@@ -911,6 +667,7 @@ function Home({ session }: { session: Session }) {
 
   function openTab(tab: Tab) {
     if (tab !== 'profile') {
+      setHistoryRequested(false);
       setShowProfile(false);
       setActiveTab(tab);
       return;
@@ -925,15 +682,15 @@ function Home({ session }: { session: Session }) {
         {showAdmin ? (
           <View style={{flex:1,paddingTop:insets.top}}><AdminScreen onClose={()=>setShowAdmin(false)}/></View>
         ) : showProfile ? (
-          <View style={{ flex: 1, paddingTop: insets.top }}><ProfileScreen onClose={() => setShowProfile(false)} bottomPadding={100 + insets.bottom} userId={session.user.id} isAdmin={isAdmin} onAdmin={()=>setShowAdmin(true)} /></View>
+          <View style={{ flex: 1, paddingTop: insets.top }}><ProfileScreen onClose={() => setShowProfile(false)} bottomPadding={100 + insets.bottom} userId={session.user.id} isAdmin={isAdmin} onAdmin={()=>{if(isAdmin)setShowAdmin(true);}} onHistory={()=>{setHistoryRequested(true);setShowProfile(false);setActiveTab("library");}} /></View>
         ) : activeTab === 'library' ? (
           <View style={[styles.searchScreen, { paddingTop: insets.top + 58 }]}>
-            {libraryError && <Text style={styles.libraryWarning}>Kitaplık değişiklikleri bu oturumda cihaza kaydedilemiyor.</Text>}
-            {library && <LibraryScreen data={library} bottomPadding={94 + insets.bottom} onCreate={createList} onOpen={openBook} />}
+            {libraryError && <Text style={styles.libraryWarning}>Kitaplık sunucusuna bağlanılamadı.</Text>}
+            {library && <LibraryScreen initialCollection={historyRequested?"history":undefined} catalogue={remoteBooks} history={history} data={library} bottomPadding={94 + insets.bottom} onCreate={createList} onOpen={openBook} />}
           </View>
         ) : activeTab === 'search' ? (
           <View style={[styles.searchScreen, { paddingTop: insets.top + 58 }]}>
-            <SearchScreen bottomPadding={94 + insets.bottom} onOpen={openBook} />
+            <SearchScreen catalogue={remoteBooks} bottomPadding={94 + insets.bottom} onOpen={openBook} />
           </View>
         ) : (
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 110 + insets.bottom }}>
@@ -943,35 +700,35 @@ function Home({ session }: { session: Session }) {
                 locations={[0, 0.39, 0.73, 1]}
                 style={StyleSheet.absoluteFill}
               />
-              <View style={styles.feature}>
-                <View style={styles.featureCover}><BookCover book={lastOpened ?? featured} large /></View>
+              {featured ? <View style={styles.feature}>
+                <Pressable onPress={()=>openBook(lastOpened??featured)} accessibilityRole="button" style={styles.featureCover}><BookCover book={lastOpened ?? featured} large /></Pressable>
                 {lastOpened && <Text style={{ color: '#dfb578', fontSize: 11, fontWeight: '700', letterSpacing: 1.5, marginTop: 14 }}>SON AÇTIĞIN KİTAP</Text>}
                 <Text style={styles.featureTitle} accessibilityRole="header">{(lastOpened ?? featured).title}</Text>
                 <Text style={styles.featureMeta}>{(lastOpened ?? featured).author} · {(lastOpened ?? featured).genre}</Text>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => openBook(lastOpened ?? featured)}
-                  style={({ pressed }) => [styles.listen, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.readButton, pressed && styles.pressed]}
                 >
-                  <Ionicons name="play" size={16} color="#17130e" />
-                  <Text style={styles.listenText}>{lastOpened ? 'Devam Et' : 'Dinle'}</Text>
+                  <Feather name="book-open" size={16} color="#17130e" />
+                  <Text style={styles.readText}>{lastOpened ? 'Devam Et' : 'Oku'}</Text>
                 </Pressable>
-              </View>
+              </View> : <View style={{padding:32,minHeight:250,justifyContent:"center"}}><Text style={styles.featureTitle}>{catalogueLoading?"Katalog yükleniyor":catalogueError?"Katalog şu an erişilemiyor":"Yeni eserler yakında"}</Text><Text style={styles.featureMeta}>{catalogueError?"Daha sonra tekrar dene.":"Türkçeye kazandırılan eserler burada yayımlanacak."}</Text>{catalogueError&&<Pressable onPress={()=>setCatalogueRetry(n=>n+1)} style={styles.readButton}><Text style={styles.readText}>Tekrar dene</Text></Pressable>}</View>}
             </View>
-            <Shelf title="Dinlemeye Devam Et" books={continuing} onOpen={openBook} />
+            {continuing.length>0 && <Shelf title="Okumaya Devam Et" books={continuing} onOpen={openBook} />}
             {remoteBooks.length>0 && <Shelf title="Yeni Eklenenler" books={remoteBooks} onOpen={openBook} />}
-            <Shelf title="Klasikler" books={classics} onOpen={openBook} />
+
           </ScrollView>
         )}
       </BlurTargetView>
       {!showProfile && <View style={[styles.headerBar, { paddingTop: insets.top }]}>
         <BarBackground target={backdrop} />
         <View style={styles.header}>
-          {activeTab === 'home' && <Ionicons name="headset-outline" size={25} color={accent} />}
-          <Text accessibilityRole="header" style={styles.brand}>{activeTab === 'home' ? 'Sesli Kitap' : tabs.find((tab) => tab.id === activeTab)?.label}</Text>
+          {activeTab === 'home' && <Feather name="book-open" size={25} color={accent} />}
+          <Text accessibilityRole="header" style={styles.brand}>{activeTab === 'home' ? 'Kitaplık' : tabs.find((tab) => tab.id === activeTab)?.label}</Text>
         </View>
       </View>}
-      <View style={[styles.nav, { bottom: Math.max(insets.bottom, 12) }]}>
+      {!showAdmin && <View style={[styles.nav, { bottom: Math.max(insets.bottom, 12) }]}>
         <BarBackground target={backdrop} bottom />
         {tabs.map((tab) => (
           <Pressable
@@ -985,9 +742,10 @@ function Home({ session }: { session: Session }) {
             <Text style={[styles.tabText, tab.id === activeTab && styles.activeTabText]} numberOfLines={1}>{tab.label}</Text>
           </Pressable>
         ))}
-      </View>
+      </View>}
+      {(opening||openError!=="")&&<View style={{position:'absolute',bottom:115+insets.bottom,left:18,right:18,padding:14,backgroundColor:'#333e38',borderRadius:10}}><Text style={{color:'#fff'}}>{opening?"Kitap açılıyor…":openError}</Text>{!opening&&<Pressable onPress={()=>setOpenError("")}><Text style={{color:accent,marginTop:8}}>Kapat</Text></Pressable>}</View>}
       <Modal visible={selected !== null} animationType="slide" onRequestClose={() => setSelected(null)}>
-        {selected && <ListeningScreen key={selected.id} book={selected} onClose={() => setSelected(null)} saved={!!library?.saved.includes(selected.id)} onToggleSaved={() => toggleSaved(selected.id)} />}
+        {selected && <ReaderScreen key={selected.id} book={selected} initial={positions[selected.id]} onPosition={p=>savePosition(selected.id,p)} lists={library?.lists??[]} onToggleList={id=>toggleListBook(id,selected.id)} onClose={() => setSelected(null)} saved={!!library?.saved.includes(selected.id)} onToggleSaved={() => toggleSaved(selected.id)} />}
       </Modal>
     </View>
   );
@@ -1059,8 +817,8 @@ const styles = StyleSheet.create({
   featureCover: { width: '54%', maxWidth: 200, aspectRatio: 0.75, borderRadius: 8, overflow: 'hidden' },
   featureTitle: { color: '#fff', fontSize: 32, fontWeight: '700', letterSpacing: -0.9, marginTop: 13, textAlign: 'center' },
   featureMeta: { color: '#c6c6bf', fontSize: 13, marginTop: 5, textAlign: 'center' },
-  listen: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, minHeight: 44, minWidth: 144, paddingHorizontal: 20, marginTop: 14, borderRadius: 24, backgroundColor: '#f1e9dc' },
-  listenText: { color: '#17130e', fontSize: 15, fontWeight: '700' },
+  readButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, minHeight: 44, minWidth: 144, paddingHorizontal: 20, marginTop: 14, borderRadius: 24, backgroundColor: '#f1e9dc' },
+  readText: { color: '#17130e', fontSize: 15, fontWeight: '700' },
   shelf: { marginBottom: 26 },
   sectionTitle: { color: '#f7f6f3', fontSize: 22, fontWeight: '700', letterSpacing: -0.45, paddingHorizontal: 20, marginBottom: 12 },
   rail: { paddingHorizontal: 20, gap: 10 },
@@ -1072,8 +830,7 @@ const styles = StyleSheet.create({
   coverMarkLarge: { fontSize: 75 },
   coverTitle: { fontFamily: serif, fontSize: 13, textAlign: 'center', fontWeight: '700' },
   coverTitleLarge: { fontSize: 21 },
-  playOverlay: { position: 'absolute', top: '50%', left: '50%', width: 40, height: 40, transform: [{ translateX: -20 }, { translateY: -20 }], borderRadius: 20, backgroundColor: '#111a', borderWidth: 1, borderColor: '#eee', alignItems: 'center', justifyContent: 'center' },
-  playGlyph: { marginLeft: 2 },
+  readOverlay: { position: 'absolute', top: '50%', left: '50%', width: 40, height: 40, transform: [{ translateX: -20 }, { translateY: -20 }], borderRadius: 20, backgroundColor: '#111a', borderWidth: 1, borderColor: '#eee', alignItems: 'center', justifyContent: 'center' },
   track: { height: 3, backgroundColor: '#3d3a34', borderRadius: 2, overflow: 'hidden', marginTop: 7 },
   progress: { backgroundColor: accent, height: '100%' },
   bookTitle: { color: '#f7f6f3', fontSize: 13, fontWeight: '600', marginTop: 6 },

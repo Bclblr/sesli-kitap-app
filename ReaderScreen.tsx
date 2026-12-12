@@ -1,0 +1,37 @@
+import { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+export type Chapter = {title:string; text:string};
+export type ReadingPosition = {chapter:number; offset:number; percent:number; updatedAt:number};
+type Props = {book:{id:string;title:string;author:string;chapters?:Chapter[];translator?:string;source_url?:string}; initial?:ReadingPosition; onPosition:(p:ReadingPosition)=>void; onClose:()=>void; saved:boolean;onToggleSaved:()=>void;lists:{id:string;name:string;books:string[]}[];onToggleList:(id:string)=>void};
+const themes=[{name:'Kâğıt',bg:'#f8f3e9',ink:'#302b25',muted:'#74695c',line:'#d9cdbb'},{name:'Sepya',bg:'#e8d5b8',ink:'#352b20',muted:'#78614b',line:'#c4a985'},{name:'Gece',bg:'#171b19',ink:'#eee7d9',muted:'#b0aa9e',line:'#384139'}];
+export default function ReaderScreen({book,initial,onPosition,onClose,saved,onToggleSaved,lists,onToggleList}:Props){
+ const chapters=book.chapters??[];
+ const [chapter,setChapter]=useState(Math.min(Math.max(0,initial?.chapter??0),Math.max(0,chapters.length-1)));
+ const [theme,setTheme]=useState(0),[size,setSize]=useState(20),[panel,setPanel]=useState<'chapters'|'settings'|'lists'|null>(null);
+ const [fraction,setFraction]=useState(Math.max(0,Math.min(1,(initial?.percent??0)*Math.max(1,chapters.length)/100-chapter)));
+ const scroll=useRef<React.ComponentRef<typeof ScrollView>>(null), offset=useRef(initial?.offset??0), restored=useRef(false), last=useRef(0);
+ const insets=useSafeAreaInsets(), t=themes[theme];
+ const percent=Math.round((chapter+fraction)/Math.max(1,chapters.length)*100);
+ const persist=(ch=chapter,y=offset.current,p=percent)=>onPosition({chapter:ch,offset:y,percent:p,updatedAt:Date.now()});
+ useEffect(()=>{if(chapters.length && !initial)persist(chapter,0,0);},[]);
+ const choose=(i:number)=>{offset.current=0;restored.current=false;setFraction(0);setChapter(i);scroll.current?.scrollTo({y:0,animated:false});setPanel(null);persist(i,0,Math.round(i/Math.max(1,chapters.length)*100));};
+ const icon=(name:React.ComponentProps<typeof Feather>['name'],label:string,action:()=>void,highlight=false)=><Pressable accessibilityRole="button" accessibilityLabel={label} onPress={action} style={s.icon}><Feather name={name} size={22} color={highlight?'#b38b50':t.ink}/></Pressable>;
+ return <View style={[s.root,{backgroundColor:t.bg,paddingTop:insets.top,paddingBottom:insets.bottom}]}><StatusBar style={theme===2?'light':'dark'}/>
+ <View style={[s.header,{borderColor:t.line}]}>{icon('arrow-left','Kapat',()=>{if(chapters.length)persist();onClose();})}<View style={{flex:1,alignItems:'center'}}><Text numberOfLines={1} style={[s.book,{color:t.ink}]}>{book.title}</Text><Text style={{color:t.muted,fontSize:11}} numberOfLines={1}>{book.author}</Text></View>{icon('bookmark',saved?'Kitaplıktan kaldır':'Kitaplığa ekle',onToggleSaved,saved)}{icon('more-horizontal','Listeler',()=>setPanel(panel==='lists'?null:'lists'))}</View>
+ <View style={[s.toolbar,{borderColor:t.line}]}>{icon('list','İçindekiler',()=>setPanel(panel==='chapters'?null:'chapters'))}<Text style={{color:t.muted,fontSize:12}}>{chapters.length?('BÖLÜM '+(chapter+1)+' / '+chapters.length):'OKUMA'}</Text>{icon('type','Okuma ayarları',()=>setPanel(panel==='settings'?null:'settings'))}</View>
+ {panel&&<ScrollView style={{maxHeight:240,borderBottomWidth:1,borderColor:t.line}} contentContainerStyle={{padding:18,gap:10}}>
+ {panel==='chapters'&&chapters.map((c,i)=><Pressable key={i} onPress={()=>choose(i)} style={{padding:12,backgroundColor:i===chapter?t.line:'transparent',borderRadius:9}}><Text style={{color:t.ink}}>{i+1}. {c.title}</Text></Pressable>)}
+ {panel==='settings'&&<><Text style={{color:t.ink,fontWeight:'700'}}>Yazı boyutu · {size}</Text><View style={s.options}>{[16,18,20,22,24,28].map(n=><Pressable key={n} onPress={()=>setSize(n)} style={[s.option,{borderColor:t.line,backgroundColor:size===n?t.line:'transparent'}]}><Text style={{color:t.ink}}>{n}</Text></Pressable>)}</View><View style={s.options}>{themes.map((x,i)=><Pressable key={x.name} onPress={()=>setTheme(i)} style={[s.option,{backgroundColor:x.bg,borderColor:t.line}]}><Text style={{color:x.ink}}>{x.name}</Text></Pressable>)}</View></>}
+ {panel==='lists'&&(lists.length?lists.map(l=><Pressable key={l.id} onPress={()=>onToggleList(l.id)} style={{padding:10}}><Text style={{color:t.ink}}>{l.books.includes(book.id)?'✓':'+'} {l.name}</Text></Pressable>):<Text style={{color:t.muted}}>Kitaplığından yeni liste oluşturabilirsin.</Text>)}
+ </ScrollView>}
+ <ScrollView ref={scroll} key={chapter} contentContainerStyle={s.content} scrollEventThrottle={250} onContentSizeChange={()=>{if(!restored.current){restored.current=true;scroll.current?.scrollTo({y:offset.current,animated:false});}}} onScroll={e=>{const {contentOffset,contentSize,layoutMeasurement}=e.nativeEvent;offset.current=Math.max(0,contentOffset.y); const f=Math.min(1,offset.current/Math.max(1,contentSize.height-layoutMeasurement.height));setFraction(f);if(Date.now()-last.current>1500){last.current=Date.now();persist(chapter,offset.current,Math.round((chapter+f)/Math.max(1,chapters.length)*100));}}} onMomentumScrollEnd={()=>persist()} onScrollEndDrag={()=>persist()}>
+ {chapters.length?<><Text style={[s.kicker,{color:t.muted}]}> {book.translator?'Çeviri · '+book.translator:'DİJİTAL BASKI'}</Text><Text style={[s.chapter,{color:t.ink}]}>{chapters[chapter]?.title}</Text><View style={{height:1,backgroundColor:t.line,width:44,marginBottom:26}}/>{chapters[chapter]?.text.split(/\n\s*\n/).map((p,i)=><Text selectable key={i} style={[s.paragraph,{color:t.ink,fontSize:size,lineHeight:size*1.65}]}>{p.trim()}</Text>)}</>:<Text style={{color:t.muted}}>Bu eserin metni henüz yayımlanmadı.</Text>}
+ </ScrollView>
+ <View style={[s.footer,{borderColor:t.line}]}><View style={{height:3,backgroundColor:t.line,borderRadius:3}}><View style={{height:3,width:`${percent}%`,backgroundColor:'#b38b50',borderRadius:3}}/></View><View style={s.bottom}>{icon('chevron-left','Önceki bölüm',()=>{if(chapter>0)choose(chapter-1);})}<Text style={{color:t.muted,fontSize:12}}>%{percent} tamamlandı</Text>{icon('chevron-right','Sonraki bölüm',()=>{if(chapter+1<chapters.length)choose(chapter+1);else if(chapters.length&&fraction>=0.98){setFraction(1);persist(chapter,offset.current,100);}})}</View></View>
+ </View>;
+}
+const serif=Platform.select({ios:'Georgia',android:'serif',default:'serif'});
+const s=StyleSheet.create({root:{flex:1},header:{flexDirection:'row',alignItems:'center',paddingHorizontal:10,borderBottomWidth:StyleSheet.hairlineWidth},icon:{minWidth:44,minHeight:48,alignItems:'center',justifyContent:'center'},book:{fontSize:15,fontWeight:'700'},toolbar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:14,borderBottomWidth:StyleSheet.hairlineWidth},content:{paddingHorizontal:26,paddingVertical:38,maxWidth:700,width:'100%',alignSelf:'center'},kicker:{fontSize:11,letterSpacing:1.3,marginBottom:13},chapter:{fontFamily:serif,fontSize:33,fontWeight:'700',marginBottom:20},paragraph:{fontFamily:serif,marginBottom:19},footer:{paddingHorizontal:20,paddingTop:10,borderTopWidth:StyleSheet.hairlineWidth},bottom:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},options:{flexDirection:'row',gap:8,flexWrap:'wrap'},option:{padding:10,borderRadius:8,borderWidth:1}});
